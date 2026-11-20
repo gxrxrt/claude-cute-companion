@@ -69,13 +69,13 @@ Preferences are saved between sessions.
 
 ## Sprites
 
-Drawn sprite frames replace the art drawn in code, mood by mood. Put PNG frames in `sprites/<mood>/` (any names, taken in name order; all canvases one size, her facing the viewer), drawn with orange hair (`#f28c28`) and a green hoodie (`#3fae49`): those two are key colors each skin recolors. Then:
+Drawn sprite frames replace the art drawn in code, mood by mood. Put PNG frames in `sprites/<mood>/` (any names, taken in name order; all canvases one size, her facing the viewer), drawn with orange hair and a green hoodie: each skin recolors those two groups (hue windows in `DEFAULT_GROUPS` of the importer, or `groups` in `sprites/sprite.json`). Then:
 
 ```bash
 py tools/import_sprites.py
 ```
 
-It writes `hooks/sprites.ts`. Frame rates and key colors are in `sprites/sprite.json`. A mood without frames borrows a near one (`terminal` → `typing`, `dance` → `happy`, …) and, with none at all, she is drawn in code as before. On the desktop one SVG holds every frame of a mood and CSS steps through them, so she animates smoothly without the mod redrawing; the terminal gets the frames scaled to the band.
+It writes `hooks/sprites.ts`. Frame rates and the color groups are in `sprites/sprite.json`. A mood without frames borrows a near one (`terminal` → `typing`, `dance` → `happy`, …) and, with none at all, she is drawn in code as before. On the desktop one SVG holds every frame of a mood and CSS steps through them, so she animates smoothly without the mod redrawing; the terminal gets the frames scaled to the band.
 
 ## Change her
 

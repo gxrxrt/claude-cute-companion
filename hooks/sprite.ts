@@ -89,8 +89,10 @@ function hexOf([h, s, l]: Hsl): string {
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v))
 
-// `color` moved from its group's `anchor` to `target`, keeping how much
-// lighter, more saturated and hue-shifted than the anchor it was drawn.
+// `color` moved from its group's `anchor` to `target`. Shading carries over in
+// proportion: a shade at half the anchor's lightness lands at half the
+// target's, a highlight goes as far toward white; a little of the drawn hue
+// shift is kept, so shadows that lean blue still lean a bit, on any skin.
 export function recolor(color: string, anchor: string, target: string): string {
   const [ch, cs, cl] = hslOf(color)
   const [ah, as, al] = hslOf(anchor)
@@ -98,8 +100,10 @@ export function recolor(color: string, anchor: string, target: string): string {
   let dh = ch - ah
   if (dh > 180) dh -= 360
   if (dh < -180) dh += 360
+  dh = Math.max(-12, Math.min(12, dh * 0.3))
   const ratio = as > 0 ? cs / as : 1
-  return hexOf([(th + dh + 360) % 360, clamp01(ts * ratio), clamp01(tl + (cl - al))])
+  const l = cl <= al ? (al > 0 ? tl * (cl / al) : tl) : tl + (1 - tl) * ((cl - al) / (1 - al || 1))
+  return hexOf([(th + dh + 360) % 360, clamp01(ts * ratio), clamp01(l)])
 }
 
 // ---------------------------------------------------------------- kit

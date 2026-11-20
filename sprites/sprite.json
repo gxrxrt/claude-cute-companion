@@ -1,5 +1,4 @@
 {
-  "keys": { "hair": "#f28c28", "hood": "#3fae49" },
   "fps": {
     "idle": 5,
     "typing": 8,
@@ -8,6 +7,7 @@
     "oops": 8,
     "reading": 4,
     "sleep": 3,
+    "tired": 3,
     "pet": 7
   }
 }

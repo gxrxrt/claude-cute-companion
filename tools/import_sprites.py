@@ -7,7 +7,7 @@ Defaults: sprites/ and hooks/sprites.ts. Standard library only (no Pillow).
 Layout of the sprites folder:
 
     sprites/
-      sprite.json          optional: {"fps": {"idle": 6}, "keys": {"hair": "#f28c28", "hood": "#3fae49"}}
+      sprite.json          optional: {"fps": {"idle": 6}, "groups": {"hair": {"hue": [340, 45], "minSat": 0.6}}}
       idle/frame_000.png   one folder per mood, frames in name order
       typing/...
 
@@ -15,10 +15,12 @@ All frames are drawn the same way up (facing the viewer) on canvases of one
 size. The importer crops them all to one shared box, so she stands still
 between moods, and stores each frame as runs of palette indices.
 
-Skins: the base art is drawn with key colors, orange hair and a green hoodie.
-Every color near a key's hue joins its group ('hair' or 'hood'); the mod
-recolors each group per skin at run time (hooks/sprite.ts), keeping each
-pixel's shading relative to the group's most common color.
+Skins: the base art is drawn with orange hair and a green hoodie. A color
+joins a group ('hair' or 'hood') when its hue is inside the group's window and
+it is saturated and bright enough (HSV); skin, which shares hair's hue, is
+kept out by saturation. The mod recolors each group per skin at run time
+(hooks/sprite.ts), keeping each pixel's shading relative to the group's most
+common color.
 """
 
 import base64
@@ -29,11 +31,21 @@ import struct
 import sys
 import zlib
 
-DEFAULT_KEYS = {"hair": "#f28c28", "hood": "#3fae49"}
+# Per group, one window or a list of them: a hue range in degrees (it may
+# wrap past 360), and the least HSV saturation and value a member has. Tuned
+# on the PixelLab girl: her hair runs from deep red shadows (340-360) through
+# orange to pale yellow highlights; her skin and blush share the reds and
+# oranges but are paler, and her lips sit at 0-5; her hoodie's shadows lean
+# blue up to 212, her shorts start at 228.
+DEFAULT_GROUPS = {
+    "hair": [
+        {"hue": [335, 360], "minSat": 0.6, "minVal": 0.1},
+        {"hue": [6, 30], "minSat": 0.6, "minVal": 0.1},
+        {"hue": [30, 50], "minSat": 0.4, "minVal": 0.5},
+    ],
+    "hood": {"hue": [100, 212], "minSat": 0.4, "minVal": 0.25},
+}
 DEFAULT_FPS = 8
-# Hue distance (degrees) and HSV saturation a color needs to join a key group.
-HUE_SPAN = 28
-MIN_SAT = 0.38
 
 
 # ------------------------------------------------------------------ PNG I/O
@@ -153,17 +165,15 @@ def hue_sat(c):
     return h * 360, s, v
 
 
-def group_of(c, keys):
+def group_of(c, groups):
     h, s, v = hue_sat(c)
-    if s < MIN_SAT or v < 0.12:
-        return None
-    best, best_d = None, HUE_SPAN
-    for name, key in keys.items():
-        kh = hue_sat(hex_rgb(key))[0]
-        d = min(abs(h - kh), 360 - abs(h - kh))
-        if d <= best_d:
-            best, best_d = name, d
-    return best
+    for name, rules in groups.items():
+        for rule in rules if isinstance(rules, list) else [rules]:
+            lo, hi = rule["hue"]
+            inside = lo <= h <= hi if lo <= hi else (h >= lo or h <= hi)
+            if inside and s >= rule.get("minSat", 0) and v >= rule.get("minVal", 0):
+                return name
+    return None
 
 
 # ------------------------------------------------------------------ import
@@ -187,7 +197,7 @@ def import_sprites(src, out_path):
     if os.path.exists(cfg_path):
         with open(cfg_path, encoding="utf-8") as f:
             cfg = json.load(f)
-    keys = dict(DEFAULT_KEYS, **cfg.get("keys", {}))
+    keys = dict(DEFAULT_GROUPS, **cfg.get("groups", {}))
     fps = cfg.get("fps", {})
 
     moods = load_frames(src)
@@ -251,7 +261,8 @@ def import_sprites(src, out_path):
             i += n
         return base64.b64encode(bytes(out)).decode()
 
-    # Per group, the color most pixels have: what the skin's own color replaces.
+    # Per group, the color most pixels have, bright ones counting more (an
+    # outline shade is common too): what the skin's own color replaces.
     counts = {}
     for frames in packed.values():
         for cells in frames:
@@ -263,7 +274,7 @@ def import_sprites(src, out_path):
     for name in keys:
         members = [i + 1 for i, g in enumerate(groups) if g == name]
         if members:
-            anchors[name] = rgb_hex(palette[max(members, key=lambda i: counts.get(i, 0)) - 1])
+            anchors[name] = rgb_hex(palette[max(members, key=lambda i: counts.get(i, 0) * hue_sat(palette[i - 1])[2]) - 1])
 
     pack = {
         "size": S,
