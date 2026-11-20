@@ -17,8 +17,11 @@ const PANE = {
 // Nothing sits beneath the plugin: these hooks stand for the engine.
 // Saved prefs keep her to one plain line per mood, so captions can be matched;
 // the talk test turns the chatter on.
-function engine(on: any, model: string | (() => string), prefs: unknown = { talk: false }) {
-  on('command.register', () => ({ value: { command: 'buddy' } }))
+function engine(on: any, model: string | (() => string), prefs: unknown = { talk: false }, isBuddyTaken = false) {
+  on('command.register', () => {
+    if (isBuddyTaken) throw new Error('"/buddy" refused: the plugin desk-buddy registered it already')
+    return { value: { command: 'buddy' } }
+  })
   on('ui.close', () => ({ value: undefined }))
   on('session.model', () => ({ value: typeof model === 'function' ? model() : model }))
   on('store.get', () => ({ value: prefs }))
@@ -391,4 +394,30 @@ test('with no app, the mod sends nothing', async ($, on) => {
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await $.turn.start({ text: 'hi', turnId: 't1' })
   expect(posts).toEqual([])
+})
+
+test('while the desktop app runs she leaves the chat, unless /buddy chat on', async ($, on) => {
+  engine(on, 'claude-opus-5-5')
+  app(on)
+  on('ui.render', ($: any, e: any) => $.ui.resolve(e).Text({ children: ['engine'] }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.turn.start({ text: 'hi', turnId: 't1' })
+
+  let ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Svg' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /engine/ })).toBeDefined()
+  await ui.unmount()
+
+  expect((await $.command.run({ command: 'buddy', args: 'chat on' } as any)).text).toMatch(/Chat: on/)
+  ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Svg' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a /buddy taken by another copy of the mod does not stop this one', async ($, on) => {
+  engine(on, 'claude-opus-5-5', { talk: false }, true)
+  const posts = app(on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.turn.start({ text: 'hi', turnId: 't1' })
+  expect(posts.map(p => p.kind)).toEqual(['hello', 'turn.start'])
 })

@@ -78,6 +78,9 @@ let energyLeft: number | undefined
 let contextFill: number | undefined
 let tiredAt = 20
 let isTiredPreview = false
+// While the desk-buddy app runs, she lives on the desktop and leaves the chat;
+// `/buddy chat on` keeps her in both.
+let isInChatAlongside = false
 let turnEndTick = 0
 const seenReplies = new Set<string>()
 let lastReplyId: string | null = null
@@ -183,6 +186,7 @@ async function bridgeLook($: any) {
       const health = await $.http.fetch(found.url + '/v1/health')
       if (!health.ok) continue
       link.connect(found)
+      $.ui.invalidate('ui.render')
       link.isLooking = false
       bridgeSend($, { kind: 'hello' })
       for (const e of link.takePending()) bridgeSend($, e)
@@ -205,9 +209,20 @@ function bridgeSend($: any, e: BridgeEvent) {
   void $.http
     .fetch(link.url + '/v1/event', link.request(e))
     .then((r: { ok: boolean }) => {
-      if (!r.ok) link.drop()
+      if (!r.ok) bridgeDrop($)
     })
-    .catch(() => link.drop())
+    .catch(() => bridgeDrop($))
+}
+
+// The app is gone: she comes back to the chat.
+function bridgeDrop($: any) {
+  link.drop()
+  $.ui.invalidate('ui.render')
+}
+
+// She is drawn in the chat: not while the app shows her on the desktop.
+function isInChat(): boolean {
+  return !isHidden && (isInChatAlongside || !link.url)
 }
 
 function bridgeSetModel($: any, model: string) {
@@ -227,7 +242,7 @@ async function bridgeBye($: any) {
 }
 
 function savePrefs($: any) {
-  return $.store.set('prefs', { skin: skinPin, size, lang, isHidden, bg: backdrop ?? 'off', talk: isChatty, tiredAt })
+  return $.store.set('prefs', { skin: skinPin, size, lang, isHidden, bg: backdrop ?? 'off', talk: isChatty, tiredAt, chat: isInChatAlongside })
 }
 
 // The biggest of 16, 24 that fits the room the band has, up to `want`.
@@ -398,14 +413,17 @@ export const register: Register = on => {
     await $.command.register({
       name: 'buddy',
       description: 'Show, hide or tune the mascot above the prompt',
-      argumentHint: '[close | skin <name|auto> | size <s|m|l> | bg <dark|light|#rrggbb|off> | talk <on|off> | tired <0-100|preview> | lang <ru|en>]',
+      argumentHint: '[close | skin <name|auto> | size <s|m|l> | bg <dark|light|#rrggbb|off> | talk <on|off> | tired <0-100|preview> | chat <on|auto> | lang <ru|en>]',
       immediate: true,
+    }).catch(() => {
+      // another copy of the mod has /buddy already: this one still runs
     })
 
     const saved = await $.store.get('prefs')
     if (saved && typeof saved === 'object') {
-      const prefs = saved as { skin?: string; size?: string; lang?: string; isHidden?: boolean; bg?: string; talk?: boolean; tiredAt?: number }
+      const prefs = saved as { skin?: string; size?: string; lang?: string; isHidden?: boolean; bg?: string; talk?: boolean; tiredAt?: number; chat?: boolean }
       if (prefs.talk === false) isChatty = false
+      if (prefs.chat === true) isInChatAlongside = true
       if (typeof prefs.tiredAt === 'number' && prefs.tiredAt >= 0 && prefs.tiredAt <= 100) tiredAt = prefs.tiredAt
       if (prefs.bg === 'off') backdrop = null
       else if (prefs.bg && HEX.test(prefs.bg)) backdrop = prefs.bg
@@ -580,6 +598,13 @@ export const register: Register = on => {
       await save()
       $.ui.invalidate('ui.render')
       return { text: 'Background: ' + (backdrop ?? 'off') }
+    }
+    if (word === 'chat') {
+      if (arg !== 'on' && arg !== 'auto') return { text: 'Chat: on (in the chat too while the desktop app runs) or auto (only where the app is not).' }
+      isInChatAlongside = arg === 'on'
+      await save()
+      $.ui.invalidate('ui.render')
+      return { text: 'Chat: ' + arg + (link.url ? ' (the desktop app is running)' : '') }
     }
     if (word === 'talk') {
       if (arg !== 'on' && arg !== 'off') return { text: 'Talk: on (random lines about what is going on) or off (one plain line per mood).' }
@@ -771,7 +796,7 @@ export const register: Register = on => {
       isCardUp = false
       $.ui.invalidate('ui.render')
     }
-    if (isHidden) return next(e)
+    if (!isInChat()) return next(e)
     if (e.props.hasSurvey) {
       const survey = await next(e)
       if (!survey || e.surface !== 'desktop') return survey
@@ -788,7 +813,7 @@ export const register: Register = on => {
       lastReplyId = e.requestId
     }
     const reply = await next(e)
-    if (isHidden || !isCardUp || isTurnRunning || e.requestId !== lastReplyId || e.surface !== 'desktop') return reply
+    if (!isInChat() || !isCardUp || isTurnRunning || e.requestId !== lastReplyId || e.surface !== 'desktop') return reply
     return underReply($, e, reply)
   })
 }

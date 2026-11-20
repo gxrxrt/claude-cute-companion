@@ -227,7 +227,7 @@ public partial class PetWindow : Window
     {
         // Keep her feet where they were.
         var bottom = Position.Y + PixelSize.FromSize(ClientSize, RenderScaling).Height;
-        Body.Height = Math.Clamp(Math.Round(Body.Height * factor), 96, 480);
+        Body.Height = Math.Clamp(Math.Round(Body.Height * factor), 120, 640);
         settings.Height = Body.Height;
         Dispatcher.UIThread.Post(() =>
         {

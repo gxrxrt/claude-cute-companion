@@ -47,7 +47,7 @@ public partial class App : Application
 
             var tray = new TrayIcon
             {
-                Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://DeskBuddy/Assets/placeholder.png"))),
+                Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://DeskBuddy/Assets/icon.png"))),
                 ToolTipText = bridge is null ? "desk-buddy" : $"desk-buddy · порт {bridge.Port}",
                 Menu = new NativeMenu { Items = { show, new NativeMenuItemSeparator(), quit } },
             };

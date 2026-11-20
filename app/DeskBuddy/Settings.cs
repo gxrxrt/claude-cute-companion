@@ -11,7 +11,7 @@ public sealed class Settings
     public int? Y { get; set; }
 
     /// <summary>How tall she is drawn, in device-independent pixels.</summary>
-    public double Height { get; set; } = 200;
+    public double Height { get; set; } = 280;
 
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
