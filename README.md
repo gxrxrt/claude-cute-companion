@@ -39,6 +39,10 @@ She sits in the band right above the prompt, at its left edge, in the chat colum
 | A tool fails | gasps for a moment, then goes back to typing (2 frames) |
 | A turn ends | cheers with sparkles (2 frames); or gasps if it ended in an error |
 | Nothing is happening | sits and blinks (2 frames) |
+| The 5-hour or weekly limit runs low | rests, tired, and says how much is left |
+| You press ♥ (or, with sprites, point at her on the desktop) | purrs |
+
+She talks: which file Claude reads or edits, which command it runs, which site it opens, that it is late, that the context is nearly full. `/buddy talk off` keeps her to one plain line per mood.
 
 The skin follows the current model, and changes as soon as you switch it (`/model` or the app's picker), before the next prompt. Pin one with `/buddy skin fable`, go back with `/buddy skin auto`.
 
@@ -48,7 +52,11 @@ The skin follows the current model, and changes as soon as you switch it (`/mode
 /buddy                 show her above the prompt
 /buddy close           hide her
 /buddy skin <name>     opus, sonnet, haiku, fable, mythos, or auto
-/buddy size <s|m|l>    small, medium or large (she shrinks to fit the band)/buddy bg <#rrggbb>    band background on desktop and VS Code (default #151515), or off
+/buddy size <s|m|l>    small, medium or large (she shrinks to fit the band)
+/buddy bg <#rrggbb>    band background on desktop and VS Code (default #151515), or off
+/buddy talk <on|off>   random lines about what is going on, or one plain line per mood
+/buddy tired <0-100>   rest below this % left of the 5-hour or weekly limit (default 20, 0: never)
+/buddy tired preview   see her tired for ten seconds
 /buddy lang <ru|en>    caption language
 ```
 
@@ -58,6 +66,16 @@ Preferences are saved between sessions.
 
 - Terminal: a `Raster` of half-block pixel art (needs 24-bit color, which most terminals have).
 - Desktop app and VS Code: an `Svg`, same character with the detail a smooth drawing can carry: colored irises with glints and lashes, hair strands and a curl, gradients, a thin outline and a soft shadow.
+
+## Sprites
+
+Drawn sprite frames replace the art drawn in code, mood by mood. Put PNG frames in `sprites/<mood>/` (any names, taken in name order; all canvases one size, her facing the viewer), drawn with orange hair (`#f28c28`) and a green hoodie (`#3fae49`): those two are key colors each skin recolors. Then:
+
+```bash
+py tools/import_sprites.py
+```
+
+It writes `hooks/sprites.ts`. Frame rates and key colors are in `sprites/sprite.json`. A mood without frames borrows a near one (`terminal` → `typing`, `dance` → `happy`, …) and, with none at all, she is drawn in code as before. On the desktop one SVG holds every frame of a mood and CSS steps through them, so she animates smoothly without the mod redrawing; the terminal gets the frames scaled to the band.
 
 ## Change her
 

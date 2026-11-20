@@ -2,8 +2,15 @@ import type { Register } from 'claude-code'
 
 import { SKIN_IDS, SKIN_NAMES, cellsFor, skinOfModel, svgFor } from './art.js'
 import type { Mood, Skin } from './art.js'
+import { SpriteKit } from './sprite.js'
+import { SPRITES } from './sprites.js'
+import { contextOfCall, lineFor } from './talk.js'
+import type { TalkContext } from './talk.js'
 
 const PANE = 'desk-buddy'
+// Drawn sprites, when tools/import_sprites.py has imported some; she is drawn
+// in code otherwise, and for any mood the sprites have no frames for.
+const kit = new SpriteKit(SPRITES)
 const HEX = /^#[0-9a-fA-F]{6}$/
 // Pixels on the terminal (Raster, cut to the rows the band has) and on the
 // remote surfaces (Svg, CSS pixels).
@@ -16,63 +23,10 @@ const SIZES: Record<string, { cells: number; svg: number }> = {
 // The app's own backgrounds, one per theme, that the band melts into.
 const THEMES = { dark: '#151515', light: '#faf9f5' } as const
 
+// The settings row's words; what she says is in talk.ts.
 const LABELS = {
-  ru: {
-    idle: 'отдыхаю',
-    typing: 'печатаю…',
-    attention: 'эй, посмотри сюда!',
-    happy: 'готово!',
-    oops: 'ой…',
-    reading: 'читаю…',
-    searching: 'ищу…',
-    writing: 'пишу код…',
-    terminal: 'колдую в терминале…',
-    web: 'гуглю…',
-    agent: 'позвала помощницу',
-    compact: 'утрамбовываю контекст…',
-    sleep: 'z z z',
-    wake: 'а? я не сплю!',
-    yawn: 'зеваю…',
-    stretch: 'потягиваюсь~',
-    sip: 'чаёк',
-    look: 'осматриваюсь',
-    smug: 'хе, изи',
-    dance: 'с первого раза!',
-    coffee: 'кофеёк',
-    late: 'поздно уже, иди спать…',
-    theme: 'Фон:',
-    dark: 'Тёмный',
-    light: 'Светлый',
-    off: 'Без фона',
-  },
-  en: {
-    idle: 'chilling',
-    typing: 'typing…',
-    attention: 'hey, look here!',
-    happy: 'done!',
-    oops: 'oops…',
-    reading: 'reading…',
-    searching: 'searching…',
-    writing: 'writing code…',
-    terminal: 'casting in the terminal…',
-    web: 'googling…',
-    agent: 'called a helper',
-    compact: 'squashing the context…',
-    sleep: 'z z z',
-    wake: "huh? I'm awake!",
-    yawn: 'yawning…',
-    stretch: 'stretching~',
-    sip: 'tea time',
-    look: 'looking around',
-    smug: 'heh, easy',
-    dance: 'first try!',
-    coffee: 'coffee time',
-    late: "it's late, go to bed…",
-    theme: 'Background:',
-    dark: 'Dark',
-    light: 'Light',
-    off: 'None',
-  },
+  ru: { theme: 'Фон:', dark: 'Тёмный', light: 'Светлый', off: 'Без фона' },
+  en: { theme: 'Background:', dark: 'Dark', light: 'Light', off: 'None' },
 } as const
 
 // The mascot's state. Plain variables: they only matter while the module lives,
@@ -90,6 +44,10 @@ let lang: 'ru' | 'en' = 'ru'
 // The little settings row under her caption, opened by the gear.
 let isSettingsOpen = false
 let ticks = 0
+// Sprite frames on the terminal step faster than the mood clock: one per
+// 150 ms tick while a terminal draws her.
+let frameTick = 0
+let isTerminalSeen = false
 let hold = 0
 let then: Mood = 'idle'
 // Life between turns: ticks since anything happened, when the next fidget
@@ -104,6 +62,18 @@ let turnHadError = false
 // `wrap_up` tool asked with a question; the next turn, or the band drawn again
 // (the card dismissed), ends it.
 let isCardUp = false
+let lastDrawnMood: Mood = 'idle'
+// What she says (talk.ts): picked when her mood changes, and now and then
+// while idle. `isChatty` false keeps to one plain line per mood.
+let isChatty = true
+let say = ''
+let callContext: Pick<TalkContext, 'file' | 'cmd' | 'site'> = {}
+// Energy: percent left of the tighter rate-limit window, and of the context
+// window filled (session.measure). Below `tiredAt` percent she rests; 0 never.
+let energyLeft: number | undefined
+let contextFill: number | undefined
+let tiredAt = 20
+let isTiredPreview = false
 let turnEndTick = 0
 const seenReplies = new Set<string>()
 let lastReplyId: string | null = null
@@ -133,9 +103,9 @@ const SLEEP_TICKS = 500
 // Moods she drifts through between turns, and how long each lasts.
 const FIDGETS: [Mood, number][] = [['yawn', 4], ['stretch', 4], ['sip', 8], ['look', 6]]
 // Calm moods: the nightcap stays on through these.
-const CALM: Mood[] = ['idle', 'sleep', 'wake', 'yawn', 'stretch', 'sip', 'look']
+const CALM: Mood[] = ['idle', 'sleep', 'wake', 'yawn', 'stretch', 'sip', 'look', 'tired']
 // Moods that animate at half speed.
-const SLOW: Mood[] = ['sleep', 'sip', 'look']
+const SLOW: Mood[] = ['sleep', 'sip', 'look', 'tired']
 
 function toolMood(tool: string): Mood | undefined {
   if (TOOL_MOODS[tool]) return TOOL_MOODS[tool]
@@ -148,6 +118,23 @@ function setMood(next: Mood, holdTicks = 0, after: Mood = 'idle') {
   variant = 0
   hold = holdTicks
   then = after
+  say = lineOf(next)
+}
+
+function lineOf(m: Mood): string {
+  const context: TalkContext = {
+    ...callContext,
+    left: energyLeft,
+    ctx: contextFill,
+    skin: skinPin ?? skinAuto,
+    isNight,
+  }
+  return lineFor(lang, m, context, isChatty, Math.random())
+}
+
+function isTired(): boolean {
+  if (isTiredPreview) return true
+  return tiredAt > 0 && energyLeft !== undefined && energyLeft < tiredAt
 }
 
 // Anything that happened: she wakes up, and fidgets start over.
@@ -157,15 +144,12 @@ function stir() {
 }
 
 function captionOf(skin: Skin): string {
-  const words = LABELS[lang]
-  let text: string = words[mood]
-  if (mood === 'sip' && skin === 'sonnet') text = words.coffee
-  if (mood === 'idle' && isNight) text = words.late
-  return SKIN_NAMES[skin] + ' · ' + text
+  if (!say) say = lineOf(mood)
+  return SKIN_NAMES[skin] + ' · ' + say
 }
 
 function savePrefs($: any) {
-  return $.store.set('prefs', { skin: skinPin, size, lang, isHidden, bg: backdrop ?? 'off' })
+  return $.store.set('prefs', { skin: skinPin, size, lang, isHidden, bg: backdrop ?? 'off', talk: isChatty, tiredAt })
 }
 
 // The biggest of 16, 24 that fits the room the band has, up to `want`.
@@ -189,10 +173,16 @@ function draw($: any, e: any, rows: number, columns: number) {
 
   let picture
   if (e.surface === 'terminal' && Raster) {
+    isTerminalSeen = true
     const px = fit(want.cells, columns, rows)
-    picture = Raster({ key: 'buddy', columns: px, rows: px / 2, cells: cellsFor(skin, mood, variant, px, night) })
+    const cells = kit.cells(skin, mood, frameTick, px) ?? cellsFor(skin, mood, variant, px, night)
+    picture = Raster({ key: 'buddy', columns: px, rows: px / 2, cells })
   } else if (Svg) {
-    picture = Svg({ source: svgFor(skin, mood, variant, want.svg, night), alt: caption, width: want.svg, height: want.svg })
+    // A sprite animates itself (CSS), and the pointer on her pets her.
+    const sprite = kit.svg(skin, mood, want.svg, 'pet')
+    picture = sprite
+      ? Svg({ source: sprite, alt: caption, width: want.svg, height: want.svg, isInteractive: e.surface === 'desktop' })
+      : Svg({ source: svgFor(skin, mood, variant, want.svg, night), alt: caption, width: want.svg, height: want.svg })
   } else {
     picture = Text({ children: ['(' + caption + ')'] })
   }
@@ -223,12 +213,25 @@ function draw($: any, e: any, rows: number, columns: number) {
       $.ui.invalidate('ui.render')
     },
   })
+  // A heart pets her: a short purr, then back to what she was doing.
+  const heart = Button({
+    key: 'pet',
+    label: '♥',
+    plain: true,
+    dimColor: mood !== 'pet',
+    onPress: () => {
+      if (mood !== 'pet') setMood('pet', 5, isTurnRunning ? 'typing' : 'idle')
+      else hold = 5
+      stir()
+      $.ui.invalidate('ui.render')
+    },
+  })
   const lines = [
     Box({
       flexDirection: 'row',
       alignItems: 'center',
       gap: 1,
-      children: [Text({ dimColor: true, children: [' ' + caption] }), gear],
+      children: [Text({ dimColor: true, children: [' ' + caption] }), heart, gear],
     }),
   ]
   if (isSettingsOpen) {
@@ -285,8 +288,8 @@ function underReply($: any, e: any, reply: unknown) {
         flexDirection: 'row',
         alignItems: 'center',
         children: [
-          Svg({ source: svgFor(skin, 'attention', ticks % 2, px), alt: SKIN_NAMES[skin], width: px, height: px }),
-          Text({ dimColor: true, children: [' ' + SKIN_NAMES[skin] + ' · ' + LABELS[lang].attention] }),
+          Svg({ source: kit.svg(skin, 'attention', px) ?? svgFor(skin, 'attention', ticks % 2, px), alt: SKIN_NAMES[skin], width: px, height: px }),
+          Text({ dimColor: true, children: [' ' + SKIN_NAMES[skin] + ' · ' + (mood === 'attention' ? say : lineOf('attention'))] }),
         ],
       }),
     ],
@@ -305,7 +308,7 @@ function besideSurvey($: any, e: any, survey: unknown) {
     children: [
       Box({
         flexShrink: 0,
-        children: [Svg({ source: svgFor(skin, 'attention', variant, px), alt: SKIN_NAMES[skin], width: px, height: px })],
+        children: [Svg({ source: kit.svg(skin, 'attention', px) ?? svgFor(skin, 'attention', variant, px), alt: SKIN_NAMES[skin], width: px, height: px })],
       }),
       Box({ flexGrow: 1, flexShrink: 1, children: [survey] }),
     ],
@@ -317,13 +320,15 @@ export const register: Register = on => {
     await $.command.register({
       name: 'buddy',
       description: 'Show, hide or tune the mascot above the prompt',
-      argumentHint: '[close | skin <name|auto> | size <s|m|l> | bg <dark|light|#rrggbb|off> | lang <ru|en>]',
+      argumentHint: '[close | skin <name|auto> | size <s|m|l> | bg <dark|light|#rrggbb|off> | talk <on|off> | tired <0-100|preview> | lang <ru|en>]',
       immediate: true,
     })
 
     const saved = await $.store.get('prefs')
     if (saved && typeof saved === 'object') {
-      const prefs = saved as { skin?: string; size?: string; lang?: string; isHidden?: boolean; bg?: string }
+      const prefs = saved as { skin?: string; size?: string; lang?: string; isHidden?: boolean; bg?: string; talk?: boolean; tiredAt?: number }
+      if (prefs.talk === false) isChatty = false
+      if (typeof prefs.tiredAt === 'number' && prefs.tiredAt >= 0 && prefs.tiredAt <= 100) tiredAt = prefs.tiredAt
       if (prefs.bg === 'off') backdrop = null
       else if (prefs.bg && HEX.test(prefs.bg)) backdrop = prefs.bg
       if (prefs.skin && (SKIN_IDS as string[]).includes(prefs.skin)) skinPin = prefs.skin as Skin
@@ -368,6 +373,7 @@ export const register: Register = on => {
           const night = new Date(ms).getHours() < 6
           if (night === isNight) return
           isNight = night
+          say = lineOf(mood)
           $.ui.invalidate('ui.render')
         })
         .catch(() => {
@@ -375,6 +381,14 @@ export const register: Register = on => {
         })
     await checkNight()
     $.clock.every(60_000, () => void checkNight())
+
+    // Sprite frames for the terminal; the desktop animates a sprite by itself.
+    if (SPRITES) {
+      $.clock.every(150, () => {
+        frameTick += 1
+        if (isTerminalSeen && kit.frameCount(mood) > 1) $.ui.invalidate('ui.render')
+      })
+    }
 
     // One tick every 600 ms: wave, type, blink, fall back to idle, and between
     // turns fidget now and then, and doze off after a while.
@@ -385,6 +399,7 @@ export const register: Register = on => {
         hold -= 1
         if (hold === 0) {
           mood = then
+          say = lineOf(mood)
           variant = 0
           changed = true
         }
@@ -402,6 +417,14 @@ export const register: Register = on => {
           changed = true
         }
       }
+      // low on limits she rests instead of idling, and gets up once they reset
+      if (!isTurnRunning && mood === 'idle' && isTired()) {
+        setMood('tired')
+        changed = true
+      } else if (mood === 'tired' && (isTurnRunning || !isTired())) {
+        setMood(isTurnRunning ? 'typing' : 'idle')
+        changed = true
+      }
       if (mood === 'idle') {
         const blink = ticks % 7 === 0 ? 1 : 0
         if (blink !== variant) {
@@ -414,6 +437,15 @@ export const register: Register = on => {
       }
       // under the reply she waves on every tick
       if (isCardUp && !isTurnRunning) changed = true
+      // a sprite's own frames do the blinking and the waving: only a new mood
+      // redraws her
+      if (kit.has(mood) && mood === lastDrawnMood) changed = false
+      lastDrawnMood = mood
+      // a new line now and then while nothing happens
+      if (isChatty && (mood === 'idle' || mood === 'tired') && ticks % 50 === 0) {
+        say = lineOf(mood)
+        changed = true
+      }
       if (changed) $.ui.invalidate('ui.render')
     })
 
@@ -464,9 +496,39 @@ export const register: Register = on => {
       $.ui.invalidate('ui.render')
       return { text: 'Background: ' + (backdrop ?? 'off') }
     }
+    if (word === 'talk') {
+      if (arg !== 'on' && arg !== 'off') return { text: 'Talk: on (random lines about what is going on) or off (one plain line per mood).' }
+      isChatty = arg === 'on'
+      say = lineOf(mood)
+      await save()
+      $.ui.invalidate('ui.render')
+      return { text: 'Talk: ' + arg }
+    }
+    if (word === 'tired') {
+      if (arg === 'preview') {
+        // ten seconds of her tired, the limits as they are
+        isTiredPreview = true
+        if (!isTurnRunning) setMood('tired')
+        $.ui.invalidate('ui.render')
+        $.clock.after(10_000, () => {
+          isTiredPreview = false
+          $.ui.invalidate('ui.render')
+        })
+        return { text: 'Tired for ten seconds.' }
+      }
+      const n = Number(arg.replace('%', ''))
+      if (!arg || !Number.isFinite(n) || n < 0 || n > 100) {
+        return { text: 'Tired below <0-100>% left of the 5-hour or weekly limit (0: never), or preview. Now: ' + tiredAt + '%' + (energyLeft === undefined ? '' : ', left: ' + Math.round(energyLeft) + '%') }
+      }
+      tiredAt = n
+      await save()
+      $.ui.invalidate('ui.render')
+      return { text: n ? 'Tired below ' + n + '% left.' : 'Never tired.' }
+    }
     if (word === 'lang') {
       if (arg !== 'ru' && arg !== 'en') return { text: 'Languages: ru, en.' }
       lang = arg
+      say = lineOf(mood)
       await save()
       $.ui.invalidate('ui.render')
       return { text: 'Language: ' + arg }
@@ -520,11 +582,14 @@ export const register: Register = on => {
   // Each tool shows on her: reading, searching, writing, the terminal, the
   // web, a helper. Claude asks you a question: she waves until it is answered.
   on('tool.call', async ($, e, next) => {
+    // A tool's arguments ride on the event itself; `input` is read too, as
+    // older engines and the tests hand them.
+    const args = { ...((e as any).input ?? {}), ...(e as any) } as { ask?: string; actions?: unknown[] }
     if (e.agentId === undefined && /(^|__)wrap_up$/.test(e.tool)) {
-      const input = e.input as { ask?: string; actions?: unknown[] } | undefined
-      if (input?.ask || input?.actions?.length) isCardUp = true
+      if (args.ask || args.actions?.length) isCardUp = true
     }
     const busy = e.agentId === undefined ? toolMood(e.tool) : undefined
+    if (busy) callContext = contextOfCall(args as Record<string, unknown>)
     if (e.tool === 'AskUserQuestion') {
       setMood('attention')
       $.ui.invalidate('ui.render')
@@ -538,6 +603,17 @@ export const register: Register = on => {
       $.ui.invalidate('ui.render')
     }
     return ran
+  }).catch(($, e, next) => next(e))
+
+  // The limits and the context fill, after each turn and as a window moves:
+  // her energy.
+  on('session.measure', async ($, e, next) => {
+    const windows = e.rateLimits.filter(w => w.kind === 'five_hour' || w.kind === 'seven_day')
+    energyLeft = windows.length ? Math.max(0, 100 - Math.max(...windows.map(w => w.percentUsed))) : undefined
+    contextFill = e.context.percent ?? undefined
+    if (mood === 'tired') say = lineOf(mood)
+    $.ui.invalidate('ui.render')
+    return next(e)
   }).catch(($, e, next) => next(e))
 
   // The context gets compacted: she squashes the pages down.

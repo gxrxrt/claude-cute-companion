@@ -11,6 +11,10 @@ export type Mood =
   | 'sleep' | 'wake' | 'yawn' | 'stretch' | 'sip' | 'look'
   // a skin's own way to finish a turn: Opus smug, Sonnet dancing
   | 'smug' | 'dance'
+  // petted: the pointer on her, or the heart pressed
+  | 'pet'
+  // the rate limits run low: she rests
+  | 'tired'
 export type Skin = 'opus' | 'sonnet' | 'haiku' | 'fable' | 'mythos'
 export type Pt = [number, number]
 
@@ -183,6 +187,9 @@ export function buildShapes(skin: Skin, mood: Mood, variant: number, detail = fa
   const p = SKINS[skin]
   const v = variant ? 1 : 0
   const c = new Canvas()
+  // drawn in code, petting looks like joy
+  if (mood === 'pet') mood = 'happy'
+  if (mood === 'tired') mood = 'yawn'
 
   // What each mood does, in one place.
   let eyes: Eyes = 'open'
@@ -812,7 +819,14 @@ export function cellsFor(skin: Skin, mood: Mood, variant: number, n: number, nig
   const key = `${skin}|${mood}|${variant ? 1 : 0}|${n}|${night ? 1 : 0}`
   const hit = cellCache.get(key)
   if (hit) return hit
-  const px = pixelsFor(skin, mood, variant, n, night)
+  const out = packCells(pixelsFor(skin, mood, variant, n, night), n)
+  cellCache.set(key, out)
+  return out
+}
+
+// RGBA pixels, `n` square, as a Raster's packed cells: `n` columns by `n / 2`
+// rows of half blocks.
+export function packCells(px: Uint8Array, n: number): string {
   const rows = n / 2
   const words = new Uint32Array(n * rows * 3)
   const color = (x: number, y: number): number | null => {
@@ -836,7 +850,5 @@ export function cellsFor(skin: Skin, mood: Mood, variant: number, n: number, nig
       words[w++] = bg
     }
   }
-  const out = base64(new Uint8Array(words.buffer))
-  cellCache.set(key, out)
-  return out
+  return base64(new Uint8Array(words.buffer))
 }
