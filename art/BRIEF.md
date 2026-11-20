@@ -4,6 +4,24 @@ For whoever draws her (an image model driven by Codex, or a person). Only images
 do not change code. Put every file in `art/raw/` under the exact names below, and log
 each prompt you used in `art/PROMPTS.md` (file name, model, prompt, seed if any).
 
+## Working alongside Claude
+
+Claude Code works in this same folder at the same time (the app in `app/`, the mod in
+`hooks/`). To stay out of each other's way:
+
+- **Codex writes only under `art/`** (`art/raw/`, `art/PROMPTS.md`, `art/STATUS.md`);
+  it never edits, moves, formats or deletes anything else, and runs no build.
+- **Claude never writes under `art/raw/`**; it reads the images and cuts them into
+  layers elsewhere (`app/DeskBuddy/Assets/`).
+- Git: Codex may commit, but only its own paths (`git add art/` — never `git add -A`
+  or `git commit -a`), with a message starting `art:`. Never rebase, reset, stash or
+  push. Claude does the same with its own paths.
+- **`art/STATUS.md`** is the handover: Codex lists each file it finished (name, one
+  line on what it shows, anything off about it) and what it is drawing next. Claude
+  reads it, and writes its notes back under a `## From Claude` heading at the end (a
+  pose that needs redoing, a variant that moved too much). Each side edits only its
+  own part.
+
 ## Who she is
 
 An original character made for this project: a small desk companion who sits on the

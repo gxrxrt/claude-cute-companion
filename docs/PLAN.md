@@ -37,9 +37,13 @@ CLI session without mods ── settings hook ──┘              ├─ tray
   example "focus this session" or "show the in-chat mascot").
 - **Without the mod**: a Claude Code `settings.json` command hook (`curl` to the same
   endpoint) covers terminal sessions that do not load mods. Less detail, same app.
-- **Security**: the app listens on 127.0.0.1 only and checks a token from
-  `%APPDATA%\desk-buddy\token`, which the mod reads with `$.fs`; any other local process
-  cannot make her say things.
+- **Discovery and security**: the app listens on 127.0.0.1 only (first free port of
+  47821-47840) and writes `~/.claude/desk-buddy/bridge.json` with the port and a fresh
+  random token. The mod finds that file from its own install path (mods live beneath
+  `~/.claude`), as `$` has no home folder; events without the token get a 401.
+- **Timing**: events that come before the mod has found the app (the first prompt
+  right after start) wait in a short queue; with no app, the mod looks again every
+  20 s at most, on its 30 s ping.
 
 ### Bridge protocol (v1)
 
@@ -49,15 +53,20 @@ CLI session without mods ── settings hook ──┘              ├─ tray
 {
   "session": "local_…", "project": "claude-cute-companion", "title": "…",
   "model": "claude-opus-5-5",
-  "kind": "turn.start | tool | tool.done | attention | turn.done | compact | measure | bye",
+  "kind": "hello | turn.start | tool | tool.done | attention | turn.done | compact | measure | model | ping | bye",
   "tool": "Read", "file": "main.ts", "cmd": "git status", "site": "github.com",
   "reason": "answer | aborted | error",
   "limits": { "five_hour": 42.5, "seven_day": 30 }, "context": 61
 }
 ```
 
-`GET /v1/health` answers `{ "version": 1 }`; the mod checks it at session start and
-stays quiet when no app is running.
+`reason`: turn.done `answer | aborted | error`; attention `ask` (permission prompt),
+`question` (AskUserQuestion), `card` (the desktop app's question card); tool.done
+`error`; compact `start | done`. `durationMs` on turn.done.
+
+`GET /v1/health` answers `{ "version": 1 }` without a token; the mod checks it before
+its first event and stays quiet when no app is running. The app forgets a session
+that sends nothing (not even its ping) for 3 minutes.
 
 ## Stack
 
@@ -84,12 +93,14 @@ Not frame-by-frame AI drawings (each frame comes out a slightly different girl),
 
 ## Milestones
 
-1. **M1, she is on the desktop.** WPF app: transparent window, the girl (first art from
+1. **M1, she is on the desktop.** (done) WPF app: transparent window, the girl (first art from
    the brief), breathing and blinking, drag to move (position remembered), tray icon
    with Quit. No bridge yet.
-2. **M2, she knows what Claude does.** HTTP bridge, token, mod rewritten as the bridge
-   (keeps `/buddy` for the in-chat mascot), moods and speech bubble with lines
-   (`hooks/talk.ts` ported), several sessions with a "waiting for you" badge.
+2. **M2, she knows what Claude does.** (done, but the hook for sessions without mods)
+   HTTP bridge with token; the mod sends its events and keeps `/buddy` for the
+   in-chat mascot; her moods move her (bob, tilt, hop, shake, droop) and a speech
+   bubble (a window of its own) says lines ported from `hooks/talk.ts`; several
+   sessions at once, a badge counting the ones waiting for you.
 3. **M3, she is alive.** Idle life (yawn, stretch, tea, look around, sleep after a
    while), petting on click, energy from limits, context fill, sounds (off by default).
 4. **M4, polish.** Settings window (skin, size, lines on/off, tired threshold, sounds,

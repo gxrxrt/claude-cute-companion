@@ -4,6 +4,8 @@ import { SKIN_IDS, SKIN_NAMES, cellsFor, skinOfModel, svgFor } from './art.js'
 import type { Mood, Skin } from './art.js'
 import { SpriteKit } from './sprite.js'
 import { SPRITES } from './sprites.js'
+import { BridgeLink, bridgeFiles, parseBridgeFile } from './bridge.js'
+import type { BridgeEvent } from './bridge.js'
 import { contextOfCall, lineFor } from './talk.js'
 import type { TalkContext } from './talk.js'
 
@@ -11,6 +13,8 @@ const PANE = 'desk-buddy'
 // Drawn sprites, when tools/import_sprites.py has imported some; she is drawn
 // in code otherwise, and for any mood the sprites have no frames for.
 const kit = new SpriteKit(SPRITES)
+// What happens here, sent to the desk-buddy app on this computer when one runs.
+const link = new BridgeLink()
 const HEX = /^#[0-9a-fA-F]{6}$/
 // Pixels on the terminal (Raster, cut to the rows the band has) and on the
 // remote surfaces (Svg, CSS pixels).
@@ -146,6 +150,80 @@ function stir() {
 function captionOf(skin: Skin): string {
   if (!say) say = lineOf(mood)
   return SKIN_NAMES[skin] + ' · ' + say
+}
+
+// ---------------------------------------------------------------- bridge
+// Requests to the desk-buddy app (bridge.ts keeps the state). Never awaited by a
+// hook that has anything better to do, and never throwing.
+
+async function bridgeStart($: any, model: string) {
+  link.model = model
+  try {
+    link.name(await $.session.id(), await $.session.root())
+  } catch {
+    // nothing to name the session by: nothing is sent
+    return
+  }
+  await bridgeLook($)
+}
+
+// Reads bridge.json and asks the app whether it is there.
+async function bridgeLook($: any) {
+  if (!link.session || !link.startLook(Date.now())) return
+  try {
+    for (const file of bridgeFiles($.plugin.root)) {
+      let text: string
+      try {
+        text = await $.fs.read(file)
+      } catch {
+        continue
+      }
+      const found = parseBridgeFile(text)
+      if (!found) continue
+      const health = await $.http.fetch(found.url + '/v1/health')
+      if (!health.ok) continue
+      link.connect(found)
+      link.isLooking = false
+      bridgeSend($, { kind: 'hello' })
+      for (const e of link.takePending()) bridgeSend($, e)
+      return
+    }
+  } catch {
+    // no app on this computer
+  } finally {
+    link.isLooking = false
+    link.takePending()
+  }
+}
+
+function bridgeSend($: any, e: BridgeEvent) {
+  if (!link.url || !link.session) {
+    link.hold(e)
+    void bridgeLook($)
+    return
+  }
+  void $.http
+    .fetch(link.url + '/v1/event', link.request(e))
+    .then((r: { ok: boolean }) => {
+      if (!r.ok) link.drop()
+    })
+    .catch(() => link.drop())
+}
+
+function bridgeSetModel($: any, model: string) {
+  if (model === link.model) return
+  link.model = model
+  bridgeSend($, { kind: 'model' })
+}
+
+// The last word as the session ends, within the time the engine gives.
+async function bridgeBye($: any) {
+  if (!link.url || !link.session) return
+  try {
+    await $.http.fetch(link.url + '/v1/event', link.request({ kind: 'bye' }))
+  } catch {
+    // the app is gone already
+  }
 }
 
 function savePrefs($: any) {
@@ -336,11 +414,17 @@ export const register: Register = on => {
       if (prefs.lang === 'en' || prefs.lang === 'ru') lang = prefs.lang
       if (prefs.isHidden === true) isHidden = true
     }
+    let model = ''
     try {
-      skinAuto = skinOfModel(await $.session.model())
+      model = await $.session.model()
+      skinAuto = skinOfModel(model)
     } catch {
       // keep the default skin
     }
+    void bridgeStart($, model)
+    // The app learns a session is still there, and the bridge looks for an app
+    // that started later.
+    $.clock.every(30_000, () => bridgeSend($, { kind: 'ping' }))
 
     // No event says the model changed (/model, the app's picker): ask each tick,
     // so her look follows it at once rather than at the next prompt.
@@ -351,6 +435,7 @@ export const register: Register = on => {
       void $.session
         .model()
         .then(model => {
+          bridgeSetModel($, model)
           const skin = skinOfModel(model)
           if (skin === skinAuto) return
           skinAuto = skin
@@ -556,6 +641,7 @@ export const register: Register = on => {
       isCardUp = false
       stir()
       $.ui.invalidate('ui.render')
+      bridgeSend($, { kind: 'turn.start' })
     }
     return next(e)
   })
@@ -575,6 +661,7 @@ export const register: Register = on => {
       turnEndTick = ticks
       stir()
       $.ui.invalidate('ui.render')
+      bridgeSend($, { kind: 'turn.done', reason: e.reason, durationMs: e.durationMs })
     }
     return next(e)
   })
@@ -586,18 +673,34 @@ export const register: Register = on => {
     // older engines and the tests hand them.
     const args = { ...((e as any).input ?? {}), ...(e as any) } as { ask?: string; actions?: unknown[] }
     if (e.agentId === undefined && /(^|__)wrap_up$/.test(e.tool)) {
-      if (args.ask || args.actions?.length) isCardUp = true
+      if (args.ask || args.actions?.length) {
+        isCardUp = true
+        bridgeSend($, { kind: 'attention', reason: 'card' })
+      }
     }
     const busy = e.agentId === undefined ? toolMood(e.tool) : undefined
     if (busy) callContext = contextOfCall(args as Record<string, unknown>)
-    if (e.tool === 'AskUserQuestion') {
+    const isQuestion = e.tool === 'AskUserQuestion'
+    if (isQuestion) {
       setMood('attention')
       $.ui.invalidate('ui.render')
+      bridgeSend($, { kind: 'attention', reason: 'question' })
     } else if (busy && mood !== 'attention') {
       setMood(busy)
       $.ui.invalidate('ui.render')
     }
-    const ran = await next(e)
+    if (busy) bridgeSend($, { kind: 'tool', tool: e.tool, ...callContext })
+    let ran
+    try {
+      ran = await next(e)
+    } catch (error) {
+      if (busy || isQuestion) bridgeSend($, { kind: 'tool.done', tool: e.tool, reason: 'error' })
+      throw error
+    }
+    if (busy || isQuestion) {
+      const failed = Boolean((ran as { isError?: boolean } | undefined)?.isError || (ran as { deny?: unknown } | undefined)?.deny)
+      bridgeSend($, { kind: 'tool.done', tool: e.tool, reason: failed ? 'error' : undefined })
+    }
     if (mood === 'attention' || (busy && mood === busy)) {
       setMood(isTurnRunning ? 'typing' : 'idle')
       $.ui.invalidate('ui.render')
@@ -613,6 +716,9 @@ export const register: Register = on => {
     contextFill = e.context.percent ?? undefined
     if (mood === 'tired') say = lineOf(mood)
     $.ui.invalidate('ui.render')
+    const limits: Record<string, number> = {}
+    for (const w of windows) limits[w.kind] = w.percentUsed
+    bridgeSend($, { kind: 'measure', limits, context: contextFill })
     return next(e)
   }).catch(($, e, next) => next(e))
 
@@ -620,11 +726,13 @@ export const register: Register = on => {
   on('session.compact', async ($, e, next) => {
     setMood('compact')
     $.ui.invalidate('ui.render')
+    bridgeSend($, { kind: 'compact', reason: 'start' })
     try {
       return await next(e)
     } finally {
       setMood(isTurnRunning ? 'typing' : 'idle')
       $.ui.invalidate('ui.render')
+      bridgeSend($, { kind: 'compact', reason: 'done' })
     }
   }).catch(($, e, next) => next(e))
 
@@ -634,8 +742,15 @@ export const register: Register = on => {
     if (decision.decision === 'ask') {
       setMood('attention')
       $.ui.invalidate('ui.render')
+      bridgeSend($, { kind: 'attention', reason: 'ask' })
     }
     return decision
+  }).catch(($, e, next) => next(e))
+
+  // The session ends: the app lets it go at once rather than after its pings stop.
+  on('session.end', async ($, e, next) => {
+    await bridgeBye($)
+    return next(e)
   }).catch(($, e, next) => next(e))
 
   // A tool failed: a short "oops", then back to work.

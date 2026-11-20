@@ -46,6 +46,20 @@ She talks: which file Claude reads or edits, which command it runs, which site i
 
 The skin follows the current model, and changes as soon as you switch it (`/model` or the app's picker), before the next prompt. Pin one with `/buddy skin fable`, go back with `/buddy skin auto`.
 
+## The desktop app
+
+`app/DeskBuddy` is the same girl as a desktop pet (Avalonia, .NET 10): she stands
+over every window, breathes, hops when clicked, goes where she is dragged, and talks
+in a bubble about what every Claude Code session is doing, which this mod tells her
+over a local bridge. Without the app the mod just stays in the chat. Build and run:
+
+```bash
+dotnet run --project app/DeskBuddy
+```
+
+The plan and the bridge protocol are in `docs/PLAN.md`; what to draw for her is in
+`art/BRIEF.md`.
+
 ## Commands
 
 ```

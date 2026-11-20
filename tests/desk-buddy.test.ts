@@ -349,3 +349,46 @@ test('a question card is seen from the arguments on the event itself', async ($,
   expect(await ui.find({ type: 'Svg' })).toBeDefined()
   await ui.unmount()
 })
+
+// The desk-buddy app as the mod sees it: bridge.json, health, events.
+function app(on: any, isRunning = true) {
+  const posts: any[] = []
+  on('session.id', () => ({ value: 'sess-1' }))
+  on('session.root', () => ({ value: 'C:/work/my-project' }))
+  on('fs.read', (_: unknown, e: any) => {
+    // the engine hands the path in the platform's own spelling
+    if (!isRunning || !String(e.path).replace(/\\/g, '/').endsWith('/.claude/desk-buddy/bridge.json')) throw new Error('ENOENT')
+    return { value: JSON.stringify({ version: 1, port: 47821, token: 'secret' }) }
+  })
+  on('http.fetch', (_: unknown, e: any) => {
+    if (String(e.url).endsWith('/v1/health')) return { value: { status: 200, ok: true, headers: {}, text: '{"version":1}' } }
+    posts.push({ url: e.url, auth: e.init?.headers?.Authorization, ...JSON.parse(e.init?.body ?? '{}') })
+    return { value: { status: 200, ok: true, headers: {}, text: '{}' } }
+  })
+  return posts
+}
+
+test('with the app running, the mod tells it what this session does', async ($, on) => {
+  engine(on, 'claude-opus-5-5')
+  const posts = app(on)
+  on('tool.call', () => ({ result: 'ok', text: 'ok' }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.turn.start({ text: 'hi', turnId: 't1' })
+  await $.tool.call({ tool: 'Read', file_path: 'C:/src/main.ts' } as any)
+  await $.turn.complete({ answer: 'ok', durationMs: 10, isAborted: false, turnId: 't1', reason: 'answer' })
+
+  const kinds = posts.map(p => p.kind)
+  expect(kinds).toEqual(['hello', 'turn.start', 'tool', 'tool.done', 'turn.done'])
+  expect(posts.every(p => p.url === 'http://127.0.0.1:47821/v1/event' && p.auth === 'Bearer secret')).toBe(true)
+  expect(posts.every(p => p.session === 'sess-1' && p.project === 'my-project')).toBe(true)
+  expect(posts[2]).toMatchObject({ tool: 'Read', file: 'main.ts' })
+  expect(posts[4]).toMatchObject({ reason: 'answer' })
+})
+
+test('with no app, the mod sends nothing', async ($, on) => {
+  engine(on, 'claude-opus-5-5')
+  const posts = app(on, false)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.turn.start({ text: 'hi', turnId: 't1' })
+  expect(posts).toEqual([])
+})
