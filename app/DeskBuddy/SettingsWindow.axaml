@@ -1,0 +1,88 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="DeskBuddy.SettingsWindow"
+        Title="Настройки Agent Buddy" Icon="/Assets/icon.png"
+        Width="640" Height="660" MinWidth="490" MinHeight="450"
+        WindowStartupLocation="CenterScreen" RequestedThemeVariant="Dark"
+        Background="#191C23" Foreground="#F7F2E8" FontFamily="Segoe UI Variable, Segoe UI">
+  <Window.Styles>
+    <Style Selector="TextBlock.caption">
+      <Setter Property="Foreground" Value="#D0C6BA" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <Style Selector="TextBlock.label">
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+  </Window.Styles>
+  <Grid Margin="24" RowDefinitions="Auto,*">
+    <TextBlock Text="Настройки" FontSize="28" FontWeight="SemiBold" Margin="0,0,0,12" />
+    <TabControl Grid.Row="1">
+      <TabItem Header="Рабочий стол">
+        <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Spacing="9" Margin="0,14,8,0">
+            <Grid ColumnDefinitions="148,18,*">
+              <Border x:Name="PreviewCard" Background="#F0E5D0" BorderThickness="1" CornerRadius="18" Padding="12">
+                <StackPanel VerticalAlignment="Center" Spacing="6">
+                  <Image x:Name="Preview" Height="158" Stretch="Uniform" />
+                  <TextBlock x:Name="PreviewName" TextAlignment="Center" TextWrapping="Wrap" FontWeight="SemiBold" />
+                </StackPanel>
+              </Border>
+              <StackPanel Grid.Column="2" Spacing="8">
+                <TextBlock Classes="label" Text="Маскот" />
+                <ComboBox x:Name="SkinChoice" HorizontalAlignment="Stretch" AutomationProperties.Name="Маскот" />
+                <TextBlock x:Name="FallbackLabel" Classes="caption" Text="Скин по умолчанию" />
+                <ComboBox x:Name="Fallback" HorizontalAlignment="Stretch" AutomationProperties.Name="Скин по умолчанию" />
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Classes="label" Text="Размер" />
+                  <TextBlock x:Name="SizeLabel" Grid.Column="1" Classes="label" />
+                </Grid>
+                <Slider x:Name="SizeChoice" Minimum="35" Maximum="300" TickFrequency="1"
+                        IsSnapToTickEnabled="True" AutomationProperties.Name="Размер маскота в процентах" />
+                <TextBlock Classes="label" Text="Сообщения" />
+                <ComboBox x:Name="SpeechChoice" HorizontalAlignment="Stretch" AutomationProperties.Name="Сообщения" />
+              </StackPanel>
+            </Grid>
+            <WrapPanel>
+              <CheckBox x:Name="AlwaysOnTop" Content="Поверх окон" Margin="0,0,16,0" />
+              <CheckBox x:Name="ReduceMotion" Content="Без анимации" Margin="0,0,16,0" />
+            </WrapPanel>
+            <CheckBox x:Name="Ambient" Content="Случайные занятия и приветствие" />
+            <CheckBox x:Name="SleepWhenIdle" Content="Засыпать после пяти минут без клавиатуры и мыши" />
+            <CheckBox x:Name="ReactToPower" Content="Предупреждать о низком заряде ПК" />
+            <CheckBox x:Name="Dock" Content="Прикреплять к активному окну Codex" />
+            <CheckBox x:Name="AutoStart" Content="Запускать при входе в Windows" />
+            <TextBlock x:Name="StartupStatus" Classes="caption" IsVisible="False" />
+            <WrapPanel>
+              <Button Content="Показать простой" Click="OnPreviewIdle" Margin="0,0,8,6" />
+              <Button Content="Показать реакции" Click="OnPreview" Margin="0,0,0,6" />
+            </WrapPanel>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+      <TabItem Header="Codex и лимиты">
+        <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Spacing="13" Margin="0,14,8,0">
+            <TextBlock Classes="label" Text="Подключение" FontSize="17" />
+            <TextBlock x:Name="HookStatus" Classes="caption" />
+            <Button x:Name="Connect" Click="OnConnect" />
+            <Separator Margin="0,3" />
+            <TextBlock Classes="label" Text="Энергия маскота" FontSize="17" />
+            <CheckBox x:Name="ReadUsage" Content="Реагировать на лимиты Codex" />
+            <TextBlock Classes="caption" Text="После снижения остатка ниже порога маскот устанет. Рабочие события и запросы идут первыми. Значение 0 выключает порог." />
+            <Grid ColumnDefinitions="*,110" RowDefinitions="Auto,Auto">
+              <TextBlock Text="Пятичасовой лимит, %" VerticalAlignment="Center" />
+              <NumericUpDown x:Name="FiveHours" Grid.Column="1" Minimum="0" Maximum="100" Increment="5" />
+              <TextBlock Grid.Row="1" Text="Недельный лимит, %" VerticalAlignment="Center" />
+              <NumericUpDown x:Name="Week" Grid.Row="1" Grid.Column="1" Minimum="0" Maximum="100" Increment="5" />
+            </Grid>
+            <TextBlock x:Name="UsageStatus" Classes="caption" />
+            <WrapPanel>
+              <Button Content="Обновить лимиты" Click="OnReadUsage" Margin="0,0,8,6" />
+              <Button Content="Показать усталость" Click="OnTired" Margin="0,0,0,6" />
+            </WrapPanel>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+    </TabControl>
+  </Grid>
+</Window>

@@ -1,0 +1,27 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="DeskBuddy.ControlWindow" Title="Agent Buddy" Icon="/Assets/icon.png"
+        Width="596" Height="402" MinWidth="510" MinHeight="370"
+        WindowStartupLocation="CenterScreen" RequestedThemeVariant="Dark"
+        Background="#191C23" Foreground="#F7F2E8" FontFamily="Segoe UI Variable, Segoe UI">
+  <Grid Margin="22" ColumnDefinitions="180,22,*">
+    <Border Background="#F0E5D0" CornerRadius="24" Padding="12,6">
+      <Image x:Name="Portrait" Stretch="Uniform" RenderOptions.BitmapInterpolationMode="HighQuality" />
+    </Border>
+    <StackPanel Grid.Column="2" Spacing="13" VerticalAlignment="Center">
+      <TextBlock x:Name="Character" FontSize="31" FontWeight="SemiBold" />
+      <TextBlock x:Name="Status" Foreground="#D0C6BA" TextWrapping="Wrap" />
+      <Border Background="#252A33" CornerRadius="12" Padding="13">
+        <StackPanel Spacing="5">
+          <TextBlock Text="Лимиты Codex" FontWeight="SemiBold" />
+          <TextBlock x:Name="Limits" Foreground="#C9D1D6" TextWrapping="Wrap" />
+        </StackPanel>
+      </Border>
+      <WrapPanel>
+        <Button x:Name="Visibility" Margin="0,0,8,5" Click="TogglePet" />
+        <Button x:Name="FocusMode" Margin="0,0,0,5" Click="ToggleFocus" />
+      </WrapPanel>
+      <Button Content="Настройки" Click="Preferences" />
+    </StackPanel>
+  </Grid>
+</Window>

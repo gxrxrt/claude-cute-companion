@@ -2,254 +2,239 @@ using DeskBuddy.Bridge;
 
 namespace DeskBuddy.Brain;
 
-/// <summary>
-/// Her mind: what every Claude session is doing, and from that what she does and
-/// says. Fed events from the bridge and a tick every 600 ms; everything runs on the
-/// UI thread.
-/// </summary>
 public sealed class Buddy
 {
     private sealed class Session
     {
-        public required string Id;
-        public string Project = "";
         public string? Model;
-        public bool IsRunning;
-        public Mood? Busy;
-        // A permission prompt, a question, or the app's question card waits for you.
-        public string? Waiting;
-        public DateTime SeenAt;
-        public DateTime StartedAt;
-        public bool HadError;
-        public TalkContext Context = new();
+        public string? Turn;
+        public bool Finished;
+        public bool Working;
+        public bool Compacting;
+        public bool Waiting;
+        public string? Attention;
+        public Mood Activity = Mood.Typing;
+        public DateTimeOffset Seen;
+        public DateTimeOffset? Started;
     }
 
-    // Quiet this long and she dozes off.
-    private static readonly TimeSpan SleepAfter = TimeSpan.FromMinutes(5);
-    // A session that sends nothing (not even its 30 s ping) this long has gone.
-    private static readonly TimeSpan Gone = TimeSpan.FromMinutes(3);
-    private static readonly (Mood Mood, double Seconds)[] Fidgets =
-        [(Mood.Yawn, 2.5), (Mood.Stretch, 2.5), (Mood.Sip, 5), (Mood.Look, 4)];
-
     private readonly Dictionary<string, Session> sessions = new();
-    private readonly Random random = new();
-    private Session? focus;
-    private Mood? held;
-    private DateTime heldUntil;
-    private DateTime quietSince = DateTime.Now;
-    private DateTime nextFidget = DateTime.Now.AddSeconds(20);
-    private DateTime nextChatter = DateTime.Now.AddSeconds(40);
-    private double? energyLeft;
-    private double? contextFill;
+    private readonly TimeProvider time;
+    private Session? latest;
+    private Session? followed;
+    private Mood? reaction;
+    private DateTimeOffset reactionUntil;
+    private bool manualReaction;
+    private int lastWaiting;
+    private bool desktopAway;
+    private bool batteryLow;
+    private DateTimeOffset nextIdleEvent;
+    private bool lowUsage;
+    private Settings? options;
 
-    /// <summary>Below this percent left of a rate-limit window she is tired; 0 never.</summary>
-    public double TiredAt { get; set; } = 20;
+    public Buddy(TimeProvider? time = null)
+    {
+        this.time = time ?? TimeProvider.System;
+        nextIdleEvent = this.time.GetUtcNow().AddSeconds(35);
+    }
 
     public Mood Mood { get; private set; } = Mood.Idle;
-
-    public string Line { get; private set; } = "";
-
-    /// <summary>The line should stay up until the mood changes (she waits for you).</summary>
-    public bool IsLineSticky => Mood == Mood.Attention;
-
-    /// <summary>Projects whose session waits for you, oldest first.</summary>
-    public IReadOnlyList<string> Waiting =>
-        sessions.Values.Where(s => s.Waiting is not null).OrderBy(s => s.SeenAt).Select(s => s.Project).ToList();
-
-    public int SessionCount => sessions.Count;
-
-    /// <summary>Her mood or line changed: redraw, and show the line.</summary>
+    public string? Model { get; private set; }
+    public DateTimeOffset? LastCodexSignal { get; private set; }
+    public int WaitingCount => sessions.Values.Count(s => s.Waiting);
+    public int WorkingCount => sessions.Values.Count(s => s.Working || s.Compacting);
+    public int OtherWaitingCount => WaitingCount - (followed?.Waiting == true ? 1 : 0);
+    public bool IsDesktopAway => desktopAway;
+    public bool NeedsAnswer { get; private set; }
     public event Action? Changed;
 
-    public void Apply(BuddyEvent e)
+    public void Apply(CodexEvent e)
     {
-        var now = DateTime.Now;
-        if (e.Kind == "bye")
+        var now = time.GetUtcNow();
+        LastCodexSignal = now;
+        if (e.Kind == "SessionEnd")
         {
-            if (sessions.Remove(e.Session, out var gone) && focus == gone)
-                focus = null;
-            Resolve(now, fresh: false);
+            Forget(e.Session);
+            Refresh(now);
             return;
         }
 
         if (!sessions.TryGetValue(e.Session, out var s))
-            sessions[e.Session] = s = new Session { Id = e.Session, StartedAt = now };
-        s.SeenAt = now;
-        if (!string.IsNullOrEmpty(e.Project))
-            s.Project = e.Project;
-        if (!string.IsNullOrEmpty(e.Model))
-            s.Model = e.Model;
+        {
+            if (sessions.Count >= 128)
+            {
+                var oldestIdle = sessions.Where(pair => !pair.Value.Working && !pair.Value.Compacting && !pair.Value.Waiting)
+                    .OrderBy(pair => pair.Value.Seen).Select(pair => pair.Key).FirstOrDefault();
+                if (oldestIdle is null)
+                    return;
+                Forget(oldestIdle);
+            }
+            sessions[e.Session] = s = new Session();
+        }
 
-        var fresh = false;
+        if (e.Kind != "UserPromptSubmit" && e.Turn is { } turn && s.Turn is { } current && turn != current)
+            return;
+        if (s.Finished && e.Turn is not null && e.Turn == s.Turn && e.Kind != "UserPromptSubmit")
+            return;
+
+        s.Model = e.Model ?? s.Model;
+        s.Seen = now;
+        latest = s;
         switch (e.Kind)
         {
-            case "turn.start":
-                s.IsRunning = true;
-                s.Busy = null;
-                s.Waiting = null;
-                s.HadError = false;
-                s.StartedAt = now;
-                focus = s;
-                quietSince = now;
-                // asleep, she startles awake first
-                if (Mood == Mood.Sleep)
-                    Hold(Mood.Wake, 1.8, now);
-                fresh = true;
+            case "UserPromptSubmit":
+                s.Turn = e.Turn;
+                s.Finished = false;
+                s.Working = true;
+                s.Started = now;
+                s.Compacting = false;
+                s.Waiting = false;
+                s.Activity = Mood.Typing;
+                if (followed == s || followed is null)
+                    reaction = null;
                 break;
-            case "tool":
-                s.Busy = Moods.OfTool(e.Tool);
-                s.Context = s.Context with { File = e.File, Cmd = e.Cmd, Site = e.Site };
-                focus = s;
-                quietSince = now;
-                fresh = s.Busy is not null;
+            case "PreToolUse":
+                s.Turn ??= e.Turn;
+                s.Working = true;
+                s.Waiting = e.Tool is "request_user_input" || e.Tool?.EndsWith("__request_user_input", StringComparison.Ordinal) == true;
+                s.Attention = s.Waiting ? "question" : null;
+                s.Activity = Moods.OfTool(e.Tool) ?? Mood.Typing;
                 break;
-            case "tool.done":
-                s.Busy = null;
-                // a permission or a question was answered: the tool ran
-                if (s.Waiting is "ask" or "question")
-                    s.Waiting = null;
-                if (e.Reason == "error")
+            case "PostToolUse":
+                s.Waiting = false;
+                s.Activity = Mood.Typing;
+                if (e.Failed && followed == s && options?.Focus != true)
+                    React(Mood.Oops, now, 2);
+                break;
+            case "PermissionRequest":
+                s.Turn ??= e.Turn;
+                s.Working = true;
+                s.Waiting = true;
+                s.Attention = "permission";
+                break;
+            case "PreCompact":
+                s.Compacting = true;
+                break;
+            case "PostCompact":
+                s.Compacting = false;
+                break;
+            case "Stop":
+            case "Interrupt":
+                if (e.Kind == "Stop" && s.Working && followed == s)
                 {
-                    s.HadError = true;
-                    Hold(Mood.Oops, 1.5, now);
+                    var length = s.Started is { } started ? now - started : TimeSpan.Zero;
+                    var finish = length >= TimeSpan.FromMinutes(1) ? Mood.Smug
+                        : length >= TimeSpan.FromSeconds(8) && Random.Shared.Next(5) == 0 ? Mood.Dance : Mood.Happy;
+                    React(finish, now);
                 }
-                break;
-            case "attention":
-                s.Waiting = e.Reason ?? "ask";
-                quietSince = now;
-                fresh = true;
-                break;
-            case "turn.done":
-                s.IsRunning = false;
-                s.Busy = null;
-                if (s.Waiting is "ask" or "question")
-                    s.Waiting = null;
-                quietSince = now;
-                if (e.Reason == "answer")
-                {
-                    var tookLong = (e.DurationMs ?? (now - s.StartedAt).TotalMilliseconds) >= 60_000;
-                    Hold(tookLong ? Mood.Smug : !s.HadError ? Mood.Dance : Mood.Happy, 4, now);
-                }
-                else if (e.Reason != "aborted")
-                {
-                    Hold(Mood.Oops, 4, now);
-                }
-                fresh = true;
-                break;
-            case "compact":
-                if (e.Reason == "done")
-                    held = held == Mood.Compact ? null : held;
-                else
-                    Hold(Mood.Compact, 60, now);
-                fresh = true;
-                break;
-            case "measure":
-                if (e.Limits is { Count: > 0 } limits)
-                    energyLeft = Math.Max(0, 100 - limits.Values.Max());
-                if (e.Context is { } c)
-                    contextFill = c;
+                s.Working = false;
+                s.Compacting = false;
+                s.Waiting = false;
+                s.Finished = true;
                 break;
         }
 
-        Resolve(now, fresh);
+        Refresh(now);
     }
 
-    /// <summary>Clicked: a short purr.</summary>
     public void Pet()
     {
-        var now = DateTime.Now;
-        Hold(Mood.Pet, 2.5, now);
-        quietSince = now;
-        Resolve(now, fresh: true);
+        Interact(Mood.Pet);
+    }
+
+    public void Interact(Mood activity)
+    {
+        var now = time.GetUtcNow();
+        React(activity, now, manual: true);
+        Refresh(now);
+    }
+
+    public void Configure(Settings settings)
+    {
+        options = settings;
+        Refresh(time.GetUtcNow());
+    }
+
+    public void UpdateUsage(Usage? usage)
+    {
+        lowUsage = usage is not null && options is { } s && usage.IsLow(s.FiveHourThreshold, s.WeekThreshold);
+        Refresh(time.GetUtcNow());
+    }
+
+    public void ObserveDesktop(TimeSpan idle, bool lowBattery)
+    {
+        var now = time.GetUtcNow();
+        var away = idle >= TimeSpan.FromMinutes(5);
+        if (desktopAway && !away)
+        {
+            if (options is { Ambient: true, Focus: false })
+                React(Mood.Wake, now);
+        }
+        desktopAway = away;
+        if (options is { ReactToPower: true, Focus: false } && !batteryLow && lowBattery)
+            React(Mood.Battery, now, 5);
+        batteryLow = lowBattery;
+    }
+
+    private void React(Mood mood, DateTimeOffset now, int seconds = 3, bool manual = false)
+    {
+        reaction = mood;
+        reactionUntil = now.AddSeconds(seconds);
+        manualReaction = manual;
     }
 
     public void Tick()
     {
-        var now = DateTime.Now;
-        foreach (var gone in sessions.Values.Where(s => now - s.SeenAt > Gone).ToList())
+        var now = time.GetUtcNow();
+        foreach (var (id, s) in sessions)
         {
-            sessions.Remove(gone.Id);
-            if (focus == gone)
-                focus = null;
+            var expiry = s.Waiting ? TimeSpan.FromHours(2) : TimeSpan.FromMinutes(30);
+            if (now - s.Seen > expiry)
+                Forget(id);
         }
-
-        if (held is not null && now >= heldUntil)
-            held = null;
-
-        // Between turns: fidget now and then, doze off after a while.
-        if (held is null && !sessions.Values.Any(s => s.IsRunning || s.Waiting is not null))
+        if (options is { Ambient: true, Focus: false } && now >= nextIdleEvent && !desktopAway &&
+            Mood == Mood.Idle && WaitingCount == 0 && WorkingCount == 0)
         {
-            if (Mood != Mood.Sleep && now - quietSince > SleepAfter)
-            {
-                Hold(Mood.Sleep, double.MaxValue / 4, now);
-            }
-            else if (Mood is Mood.Idle && now >= nextFidget)
-            {
-                var night = now.Hour < 6;
-                var (mood, seconds) = night && random.NextDouble() < 0.6 ? Fidgets[0] : Fidgets[random.Next(Fidgets.Length)];
-                Hold(mood, seconds, now);
-                nextFidget = now.AddSeconds(seconds + 15 + random.Next(25));
-            }
+            var actions = new[] { Mood.Tea, Mood.Stretch, Mood.Reading, Mood.Note, Mood.Yawn, Mood.Look };
+            React(actions[Random.Shared.Next(actions.Length)], now, 4);
+            nextIdleEvent = now.AddSeconds(Random.Shared.Next(55, 115));
         }
-
-        Resolve(now, fresh: false);
-        // a new line now and then while nothing happens
-        if ((Mood is Mood.Idle or Mood.Tired) && now >= nextChatter)
-        {
-            nextChatter = now.AddSeconds(35 + random.Next(30));
-            Line = LineOf(Mood, now);
-            Changed?.Invoke();
-        }
+        Refresh(now);
     }
 
-    private void Hold(Mood mood, double seconds, DateTime now)
+    private void Refresh(DateTimeOffset now)
     {
-        held = mood;
-        heldUntil = seconds > 1e9 ? DateTime.MaxValue : now.AddSeconds(seconds);
+        if (followed is null || !IsActive(followed))
+            followed = sessions.Values.Where(s => s.Waiting).MaxBy(s => s.Seen)
+                ?? sessions.Values.Where(IsActive).MaxBy(s => s.Seen)
+                ?? followed ?? latest;
+        var active = followed is { } s && IsActive(s) ? s : null;
+        var model = followed?.Model;
+        var brief = reaction is { } held && now < reactionUntil && (manualReaction || options?.Focus != true)
+            ? held : (Mood?)null;
+        var mood = active?.Waiting == true ? Mood.Attention
+            : brief == Mood.Oops ? Mood.Oops
+            : (active?.Compacting == true ? Mood.Compact : active?.Activity)
+            ?? brief ?? (options?.SleepWhenIdle != false && desktopAway
+                ? Mood.Sleep : lowUsage && options is { ReadUsage: true } ? Mood.Tired : Mood.Idle);
+        var count = WaitingCount;
+        var question = active?.Waiting == true && active.Attention == "question";
+        if (mood == Mood && model == Model && count == lastWaiting && question == NeedsAnswer)
+            return;
+        Mood = mood;
+        Model = model;
+        lastWaiting = count;
+        NeedsAnswer = question;
+        Changed?.Invoke();
     }
 
-    // What she does now, by priority: someone waits for you; something just
-    // happened; Claude is working; she rests.
-    private void Resolve(DateTime now, bool fresh)
+    private static bool IsActive(Session s) => s.Working || s.Compacting || s.Waiting;
+
+    private void Forget(string id)
     {
-        Mood next;
-        if (sessions.Values.Any(s => s.Waiting is not null))
-            next = Mood.Attention;
-        else if (held is { } h && (h is not Mood.Sleep || !sessions.Values.Any(s => s.IsRunning)))
-            next = h;
-        else if (focus is { IsRunning: true } f)
-            next = f.Busy ?? Mood.Typing;
-        else if (sessions.Values.FirstOrDefault(s => s.IsRunning) is { } other)
-            next = other.Busy ?? Mood.Typing;
-        else
-            next = TiredAt > 0 && energyLeft < TiredAt ? Mood.Tired : Mood.Idle;
-
-        if (held == Mood.Sleep && next != Mood.Sleep)
-            held = null;
-
-        if (next != Mood || fresh)
-        {
-            Mood = next;
-            Line = LineOf(next, now);
-            Changed?.Invoke();
-        }
-    }
-
-    private string LineOf(Mood mood, DateTime now)
-    {
-        var waiting = sessions.Values.Where(s => s.Waiting is not null).OrderBy(s => s.SeenAt).FirstOrDefault();
-        var source = mood == Mood.Attention ? waiting : focus;
-        var context = (source?.Context ?? new TalkContext()) with
-        {
-            Project = source?.Project,
-            Left = energyLeft,
-            Ctx = contextFill,
-            IsNight = now.Hour < 6,
-        };
-        var line = Talk.LineFor(mood, context, random.NextDouble());
-        // several sessions: say whose turn it was
-        if (sessions.Count > 1 && source is not null && mood is Mood.Smug or Mood.Dance or Mood.Happy or Mood.Oops)
-            line = $"{source.Project}: {line}";
-        return line;
+        if (!sessions.Remove(id, out var removed))
+            return;
+        if (removed == followed) followed = null;
+        if (removed == latest) latest = null;
     }
 }

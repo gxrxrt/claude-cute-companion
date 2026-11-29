@@ -1,0 +1,16 @@
+# Local agent configuration and notes
+/.codex/
+/AGENTS.md
+
+# Build output
+**/bin/
+**/obj/
+__pycache__/
+*.pyc
+
+# Retired draft artwork kept in the local checkout
+/art/concepts/sol/*
+!/art/concepts/sol/sol-a-v2.png
+/art/raw/sol.png
+/art/raw/sol-work-alt.png
+/art/raw/sol-yawn-in.png

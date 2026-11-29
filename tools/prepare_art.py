@@ -8,15 +8,9 @@ flat #FF00FF background is keyed out too. The shrink averages each output pixel'
 whole source area with premultiplied alpha, so edges stay clean.
 """
 
-import importlib.util
-import os
 import sys
 
-_here = os.path.dirname(os.path.abspath(__file__))
-_spec = importlib.util.spec_from_file_location("import_sprites", os.path.join(_here, "import_sprites.py"))
-_png = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_png)
-read_png, write_png = _png.read_png, _png.write_png
+from png_io import read_png, write_png
 
 
 def key_magenta(w, h, px):
@@ -106,6 +100,8 @@ def main():
     w, h, px = read_png(src)
     px = key_magenta(w, h, px)
     x0, y0, x1, y1 = bbox(w, h, px)
+    if x1 < x0 or y1 < y0:
+        raise ValueError(f"{src}: no visible pixels")
     # a little air so the outline is never cut
     m = 4
     x0, y0, x1, y1 = max(0, x0 - m), max(0, y0 - m), min(w - 1, x1 + m), min(h - 1, y1 + m)

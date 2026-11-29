@@ -1,7 +1,8 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:DeskBuddy"
         x:Class="DeskBuddy.PetWindow"
-        Title="desk-buddy"
+        Title="Agent Buddy"
         WindowDecorations="None"
         Background="Transparent"
         TransparencyLevelHint="Transparent"
@@ -13,19 +14,23 @@
         SizeToContent="WidthAndHeight">
   <Window.ContextMenu>
     <ContextMenu>
-      <MenuItem Header="Поменьше" Click="OnSmaller" />
-      <MenuItem Header="Побольше" Click="OnBigger" />
+      <MenuItem Header="Панель Agent Buddy" Click="OnPanel" />
+      <MenuItem x:Name="Emotions" Header="Эмоции" />
+      <MenuItem Header="Настройки" Click="OnSettings" />
+      <MenuItem Header="Скрыть до вызова из трея" Click="OnHide" />
       <Separator />
       <MenuItem Header="Выход" Click="OnQuit" />
     </ContextMenu>
   </Window.ContextMenu>
 
-  <!-- Air around her, so a hop or a stretch never leaves the window. -->
-  <Panel x:Name="Stage" Margin="12,24,12,4">
-    <Image x:Name="Body"
-           Source="/Assets/stand.png"
-           Stretch="Uniform"
+  <Panel x:Name="Stage" Margin="12,22,12,4">
+    <Image x:Name="PreviousBody" Stretch="Uniform" VerticalAlignment="Bottom"
+           IsHitTestVisible="False" RenderOptions.BitmapInterpolationMode="HighQuality" />
+    <local:TypingImage x:Name="Body"
+           VerticalAlignment="Bottom"
            RenderOptions.BitmapInterpolationMode="HighQuality"
            RenderTransformOrigin="50%,100%" />
+    <TextBlock x:Name="AccentMark" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+               IsHitTestVisible="False" IsVisible="False" FontWeight="Bold" />
   </Panel>
 </Window>

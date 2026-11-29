@@ -1,7 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="DeskBuddy.BubbleWindow"
-        Title="desk-buddy bubble"
+        Title="Agent Buddy"
         WindowDecorations="None"
         Background="Transparent"
         TransparencyLevelHint="Transparent"
@@ -14,8 +14,8 @@
   <!-- Room for the shadow and the tail. -->
   <StackPanel Margin="10,8,10,2" Spacing="0">
     <Border x:Name="Card"
-            Background="#FFFDFB"
-            BorderBrush="#33000000"
+            Background="#262333"
+            BorderBrush="#514961"
             BorderThickness="1"
             CornerRadius="14"
             Padding="12,7"
@@ -31,14 +31,14 @@
                 Padding="5,0"
                 VerticalAlignment="Center">
           <TextBlock x:Name="BadgeText"
-                     Foreground="White"
+                     Foreground="#262333"
                      FontSize="11"
                      FontWeight="Bold"
                      HorizontalAlignment="Center"
                      VerticalAlignment="Center" />
         </Border>
         <TextBlock x:Name="Text"
-                   Foreground="#2B2233"
+                   Foreground="#F6F1FF"
                    FontSize="13"
                    TextWrapping="Wrap"
                    VerticalAlignment="Center" />
@@ -47,8 +47,8 @@
     <!-- The tail, pointing down at her head. -->
     <Path x:Name="Tail"
           Data="M 0 0 L 14 0 L 4 10 Z"
-          Fill="#FFFDFB"
-          Stroke="#33000000"
+          Fill="#262333"
+          Stroke="#514961"
           StrokeThickness="1"
           HorizontalAlignment="Center"
           Margin="-16,-1,0,0" />

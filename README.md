@@ -1,111 +1,38 @@
-# desk-buddy
+# Agent Buddy
 
-A small animated mascot for Claude Code. She types while Claude works, waves when it needs you, cheers when it is done, and has her own look for each model (Opus, Sonnet, Haiku, Fable, Mythos).
+Рисованный маскот для Windows и локальных чатов Codex. Sol печатает, пока Codex работает, привлекает внимание, когда нужен ответ, и отдыхает между задачами.
 
-All art is original and drawn in code (`hooks/art.ts`): no image files, no third-party characters.
+[**Скачать AgentBuddy.exe для Windows x64**](https://github.com/gxrxrt/claude-cute-companion/releases/latest/download/AgentBuddy.exe)
 
-Requires Claude Code 2.1.287 or later (mods). Tested against 2.1.304.
+<img src="app/DeskBuddy/Assets/sol-work.png" alt="Sol за ноутбуком" width="190">
 
-## Install
+## Как начать
 
-At the prompt of a terminal session:
+1. Скачайте `AgentBuddy.exe` в постоянную папку и запустите. .NET входит в сборку.
+2. Откройте «Настройки → Codex и лимиты» в Buddy и нажмите «Подключить».
+3. В Codex Desktop откройте «Настройки → Hooks» и подтвердите обработчики Agent Buddy. В терминальном Codex это делается через `/hooks`.
+4. Отправьте запрос в локальном чате. В настройках Buddy появится время последнего полученного события.
 
-```
-/plugin install desk-buddy --marketplace gxrxrt/claude-cute-companion
-```
+Маскот работает и самостоятельно. Панель открывается двойным щелчком по Sol или через трей. В меню **«Эмоции»** можно проиграть любую реакцию. Режим «Стойка» показывает два полных цикла простоя.
 
-From a shell:
+## Возможности
 
-```bash
-claude plugin install desk-buddy --marketplace gxrxrt/claude-cute-companion
-```
+- Пять скинов. У Sol, основного персонажа, плавные движения в простое и при наборе, моргание, потягивание и отдельные реакции на инструменты Codex.
+- Маскот следит за одним ходом. Когда тот завершится, переключается на следующий активный чат. В панели видно, если другие чаты ждут ответа.
+- Маскота можно перемещать, скрывать, прикрепить к активному окну Codex и увеличивать до 300%. Есть тихий режим, режим без анимации и автозапуск Windows.
+- По желанию Buddy читает остаток пятичасового и недельного лимитов через локальный [Codex App Server](https://learn.chatgpt.com/docs/app-server). При низком остатке маскот выглядит уставшим.
 
-In the desktop app, where `/plugin` does not run: click + next to the prompt box, then Plugins, Add marketplace with `gxrxrt/claude-cute-companion`, then Add plugin.
+Командные хуки передают события по локальному именованному каналу Windows. В приложение поступают тип события, идентификаторы сессии и хода, имена модели и инструмента и флаг ошибки. Тексты запросов и вывод инструментов остаются в Codex. После перемещения EXE переподключите хуки и автозапуск из нового расположения.
 
-You will be asked `Add marketplace?` (answer `y`), then for a scope. To run it from a checkout instead, while changing it:
+## Сборка и проверка
 
-```bash
-claude --plugin-dir ./desk-buddy
-```
+Нужен SDK .NET 10. Сборка для Windows x64:
 
-She sits in the band right above the prompt, at its left edge, in the chat column; while a survey is on screen she steps aside. The desktop app draws that band inside a card of its own; she paints her band with the dark theme's background (`#151515`) so the card melts away. On another theme, set the color with `/buddy bg <#rrggbb>`, or `/buddy bg off`. If you hid her, run `/buddy`.
-
-## What she does
-
-| When | She |
-| --- | --- |
-| A turn starts | types (2 frames) |
-| A permission prompt shows, or Claude asks you a question | waves with a "!" bubble (2 frames) |
-| A tool fails | gasps for a moment, then goes back to typing (2 frames) |
-| A turn ends | cheers with sparkles (2 frames); or gasps if it ended in an error |
-| Nothing is happening | sits and blinks (2 frames) |
-| The 5-hour or weekly limit runs low | rests, tired, and says how much is left |
-| You press ♥ (or, with sprites, point at her on the desktop) | purrs |
-
-She talks: which file Claude reads or edits, which command it runs, which site it opens, that it is late, that the context is nearly full. `/buddy talk off` keeps her to one plain line per mood.
-
-The skin follows the current model, and changes as soon as you switch it (`/model` or the app's picker), before the next prompt. Pin one with `/buddy skin fable`, go back with `/buddy skin auto`.
-
-## The desktop app
-
-`app/DeskBuddy` is the same girl as a desktop pet (Avalonia, .NET 10): she stands
-over every window, breathes, hops when clicked, goes where she is dragged, and talks
-in a bubble about what every Claude Code session is doing, which this mod tells her
-over a local bridge. Without the app the mod just stays in the chat. Build and run:
-
-```bash
-dotnet run --project app/DeskBuddy
+```powershell
+dotnet publish app/DeskBuddy -c Release -p:PublishProfile=Windows
+dotnet run --project app/DeskBuddy.Checks -c Release -- --art
 ```
 
-The plan and the bridge protocol are in `docs/PLAN.md`; what to draw for her is in
-`art/BRIEF.md`.
+Профиль `Windows` публикует один автономный `DeskBuddy.exe`. Добавьте `--pipe` к параметрам проверки в обычном Windows-терминале, чтобы проверить дочерний процесс хука и именованный канал. На время этой проверки закройте запущенный Buddy.
 
-## Commands
-
-```
-/buddy                 show her above the prompt
-/buddy close           hide her
-/buddy skin <name>     opus, sonnet, haiku, fable, mythos, or auto
-/buddy size <s|m|l>    small, medium or large (she shrinks to fit the band)
-/buddy bg <#rrggbb>    band background on desktop and VS Code (default #151515), or off
-/buddy talk <on|off>   random lines about what is going on, or one plain line per mood
-/buddy tired <0-100>   rest below this % left of the 5-hour or weekly limit (default 20, 0: never)
-/buddy tired preview   see her tired for ten seconds
-/buddy lang <ru|en>    caption language
-```
-
-Preferences are saved between sessions.
-
-## How it draws
-
-- Terminal: a `Raster` of half-block pixel art (needs 24-bit color, which most terminals have).
-- Desktop app and VS Code: an `Svg`, same character with the detail a smooth drawing can carry: colored irises with glints and lashes, hair strands and a curl, gradients, a thin outline and a soft shadow.
-
-## Sprites
-
-Drawn sprite frames replace the art drawn in code, mood by mood. Put PNG frames in `sprites/<mood>/` (any names, taken in name order; all canvases one size, her facing the viewer), drawn with orange hair and a green hoodie: each skin recolors those two groups (hue windows in `DEFAULT_GROUPS` of the importer, or `groups` in `sprites/sprite.json`). Then:
-
-```bash
-py tools/import_sprites.py
-```
-
-It writes `hooks/sprites.ts`. Frame rates and the color groups are in `sprites/sprite.json`. A mood without frames borrows a near one (`terminal` → `typing`, `dance` → `happy`, …) and, with none at all, she is drawn in code as before. On the desktop one SVG holds every frame of a mood and CSS steps through them, so she animates smoothly without the mod redrawing; the terminal gets the frames scaled to the band.
-
-## Change her
-
-Everything about her look is in `hooks/art.ts`: palettes are in `SKINS`, poses are in `buildShapes`. `tools/preview.mjs` renders every pose: terminal frames as PPM files and the SVGs in `sheet.html`:
-
-```bash
-node --experimental-strip-types tools/preview.mjs ./frames 48
-```
-
-## Test
-
-```bash
-claude plugin validate ./desk-buddy
-claude plugin test ./desk-buddy
-```
-
-## Security
-
-Mods run with the same access as Claude Code itself. This one reads the model name, keeps three preferences in `$.store`, and does nothing else: no files, no network, no processes.
+[Устройство проекта](docs/PLAN.md) · [Работа с анимацией](art/ANIMATION.md) · [Исходники рисунков](art/STATUS.md)
